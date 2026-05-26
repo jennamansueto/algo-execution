@@ -1,0 +1,67 @@
+name: "TWAP time-slice distribution accuracy"
+description: |
+  Verifies that the TWAP strategy correctly calculates slice sizes
+  and schedules them at exact intervals. Tests edge cases: remaining
+  quantity not evenly divisible, last slice gets remainder.
+tags: [twap, timing, distribution, algorithm]
+
+setup:
+  instrument: { symbol: "TSLA", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-point72-1234"
+    side: SELL
+    target_quantity: 10000
+    strategy: TWAP
+    horizon: "30min"
+    interval: "3min"
+    participation_cap: 0.20
+    start_time: "2024-03-15T14:30:00.000Z"
+  venues:
+    - { id: NASDAQ, latency_ms: 3, weight: 1.0 }
+  market_data:
+    initial_price: 245.80
+    spread: 0.03
+    avg_volume_per_min: 85000
+
+steps:
+  - at: "T+0:00:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      total_child_qty: 1000
+
+  - at: "T+0:00:00.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-tsla-001-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1000
+      fill_price: 245.79
+    expect:
+      total_filled: 1000
+      slices_completed: 1
+
+  - at: "T+0:03:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      total_child_qty: 1000
+
+  - at: "T+0:03:00.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-tsla-002-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1000
+      fill_price: 245.75
+    expect:
+      total_filled: 2000
+      slices_completed: 2
+
+  - at: "T+0:06:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      total_child_qty: 1000

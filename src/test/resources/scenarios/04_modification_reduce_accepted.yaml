@@ -1,0 +1,106 @@
+name: "Modification to reduce quantity — accepted after clean cancellation"
+description: |
+  Client reduces target from 75,000 to 60,000 shares after 1h42min of execution.
+  All outstanding child orders cancel cleanly. Position (48,200) is below new
+  target (60,000), so modification is accepted and strategy resumes with
+  adjusted parameters.
+tags: [modification, reduce, accepted, multi_venue]
+
+setup:
+  instrument: { symbol: "MSFT", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-morgan-0451"
+    side: BUY
+    target_quantity: 75000
+    strategy: TWAP
+    horizon: "3h"
+    interval: "6min"
+    participation_cap: 0.15
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 8, weight: 0.50 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.15 }
+  market_data:
+    initial_price: 425.30
+    spread: 0.02
+    avg_volume_per_min: 45000
+  execution_progress:
+    elapsed: "1h42min"
+    slices_completed: 17
+    total_filled: 48200
+    outstanding_children:
+      - { id: "ord-018-NYSE-A", venue: NYSE, qty: 1800, price: 425.42, state: ACCEPTED }
+      - { id: "ord-018-NYSE-B", venue: NYSE, qty: 2200, price: 425.45, state: ACCEPTED }
+      - { id: "ord-018-NSDQ-A", venue: NASDAQ, qty: 1500, price: 425.41, state: ACCEPTED }
+      - { id: "ord-018-NSDQ-B", venue: NASDAQ, qty: 1600, price: 425.43, state: ACCEPTED }
+      - { id: "ord-018-BATS-A", venue: BATS, qty: 900, price: 425.40, state: ACCEPTED }
+      - { id: "ord-018-BATS-B", venue: BATS, qty: 700, price: 425.44, state: ACCEPTED }
+
+steps:
+  - at: "T+1:42:30.000"
+    action: client_modification
+    params:
+      new_target_quantity: 60000
+      reason: "PM reducing exposure per risk committee directive"
+    expect:
+      modification_state: CANCELLING
+      strategy_paused: true
+
+  - at: "T+1:42:30.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-018-BATS-A"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 5
+      total_filled: 48200
+
+  - at: "T+1:42:30.003"
+    venue_response:
+      venue: BATS
+      order_id: "ord-018-BATS-B"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 4
+
+  - at: "T+1:42:30.004"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-018-NSDQ-A"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 3
+
+  - at: "T+1:42:30.005"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-018-NSDQ-B"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 2
+
+  - at: "T+1:42:30.008"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-018-NYSE-A"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+
+  - at: "T+1:42:30.009"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-018-NYSE-B"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+      modification_state: IDLE
+
+  - at: "T+1:42:30.009"
+    expect:
+      modification_result: ACCEPTED
+      new_target: 60000
+      remaining: 11800
+      parent_state: EXECUTING
+      strategy_paused: false

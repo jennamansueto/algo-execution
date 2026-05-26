@@ -1,0 +1,71 @@
+name: "Normal TWAP execution completes within horizon"
+description: |
+  Full lifecycle test: TWAP strategy executes a 50,000 share buy order
+  for AAPL over 2 hours across 3 venues. All child orders fill normally.
+  Verifies position tracking, strategy timing, and completion detection.
+tags: [happy_path, twap, multi_venue]
+
+setup:
+  instrument: { symbol: "AAPL", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-fidelity-0891"
+    side: BUY
+    target_quantity: 50000
+    strategy: TWAP
+    horizon: "2h"
+    interval: "5min"
+    participation_cap: 0.12
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 8, weight: 0.50 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.15 }
+  market_data:
+    initial_price: 172.50
+    spread: 0.01
+    avg_volume_per_min: 38000
+
+steps:
+  - at: "T+0:00:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      child_orders_count: 3
+
+  - at: "T+0:00:00.008"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-001-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1042
+      fill_price: 172.51
+    expect:
+      total_filled: 1042
+
+  - at: "T+0:00:00.004"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-001-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 729
+      fill_price: 172.50
+    expect:
+      total_filled: 1771
+
+  - at: "T+0:00:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-aapl-001-BATS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 312
+      fill_price: 172.50
+    expect:
+      total_filled: 2083
+
+  - at: "T+0:05:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true

@@ -1,0 +1,99 @@
+name: "Modification rejected — fills during cancellation exceed new target"
+description: |
+  Client requests reduction from 50,000 to 42,000. During the cancellation
+  window, 3 venues fill their orders instead of cancelling (aggressive market).
+  Final position after all cancels resolve: 43,200. Since 43,200 > 42,000,
+  the modification is rejected. The firm now holds excess inventory.
+tags: [modification, rejected, overtrade, fill_race, critical]
+
+setup:
+  instrument: { symbol: "NVDA", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-citadel-0789"
+    side: BUY
+    target_quantity: 50000
+    strategy: TWAP
+    horizon: "2h30m"
+    interval: "5min"
+    participation_cap: 0.20
+    start_time: "2024-03-15T09:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 7, weight: 0.45 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.20 }
+  market_data:
+    initial_price: 875.40
+    spread: 0.05
+    avg_volume_per_min: 52000
+  execution_progress:
+    elapsed: "1h15min"
+    slices_completed: 15
+    total_filled: 38500
+    outstanding_children:
+      - { id: "ord-nvda-016-NYSE", venue: NYSE, qty: 1800, price: 876.10, state: ACCEPTED }
+      - { id: "ord-nvda-016-NSDQ", venue: NASDAQ, qty: 1400, price: 876.05, state: ACCEPTED }
+      - { id: "ord-nvda-016-BATS", venue: BATS, qty: 800, price: 876.08, state: ACCEPTED }
+      - { id: "ord-nvda-016-NYSE-B", venue: NYSE, qty: 1500, price: 876.15, state: ACCEPTED }
+
+steps:
+  - at: "T+1:15:00.000"
+    action: client_modification
+    params:
+      new_target_quantity: 42000
+      reason: "Client reducing — sector rotation"
+    expect:
+      modification_state: CANCELLING
+      strategy_paused: true
+
+  - at: "T+1:15:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-nvda-016-BATS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 800
+      fill_price: 876.08
+    expect:
+      pending_cancels: 3
+      total_filled: 39300
+
+  - at: "T+1:15:00.004"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-nvda-016-NSDQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1400
+      fill_price: 876.05
+    expect:
+      pending_cancels: 2
+      total_filled: 40700
+
+  - at: "T+1:15:00.007"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-nvda-016-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1800
+      fill_price: 876.10
+    expect:
+      pending_cancels: 1
+      total_filled: 42500
+
+  - at: "T+1:15:00.008"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-nvda-016-NYSE-B"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+
+  - at: "T+1:15:00.008"
+    expect:
+      modification_result: REJECTED
+      modification_rejection_reason: "POSITION_EXCEEDS_TARGET"
+      total_filled: 42500
+      over_trade_detected: true
+      parent_state: EXECUTING
+      new_target: 50000

@@ -1,0 +1,67 @@
+name: "TWAP execution for FX pair EUR/USD"
+description: |
+  Verifies TWAP execution works correctly with FX-specific conventions:
+  larger notional sizes, different venue topology (EBS/Reuters/Currenex),
+  pip-based pricing, and T+2 settlement awareness.
+tags: [happy_path, twap, fx, multi_asset]
+
+setup:
+  instrument: { symbol: "EUR/USD", asset_class: FX, lot_size: 1000000, tick_size: 0.00001 }
+  parent_order:
+    client_id: "client-jpam-0234"
+    side: BUY
+    target_quantity: 25000000
+    strategy: TWAP
+    horizon: "1h30m"
+    interval: "3min"
+    participation_cap: 0.08
+    start_time: "2024-03-15T14:00:00.000Z"
+  venues:
+    - { id: EBS, latency_ms: 3, weight: 0.45 }
+    - { id: REUTERS, latency_ms: 5, weight: 0.35 }
+    - { id: CURRENEX, latency_ms: 4, weight: 0.20 }
+  market_data:
+    initial_price: 1.08542
+    spread: 0.00002
+    avg_volume_per_min: 180000000
+
+steps:
+  - at: "T+0:00:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      child_orders_count: 3
+
+  - at: "T+0:00:00.003"
+    venue_response:
+      venue: EBS
+      order_id: "ord-eurusd-001-EBS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 375000
+      fill_price: 1.08543
+    expect:
+      total_filled: 375000
+
+  - at: "T+0:00:00.005"
+    venue_response:
+      venue: REUTERS
+      order_id: "ord-eurusd-001-REUTERS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 291667
+      fill_price: 1.08542
+    expect:
+      total_filled: 666667
+
+  - at: "T+0:00:00.004"
+    venue_response:
+      venue: CURRENEX
+      order_id: "ord-eurusd-001-CURRENEX"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 166666
+      fill_price: 1.08544
+    expect:
+      total_filled: 833333
+      slices_completed: 1

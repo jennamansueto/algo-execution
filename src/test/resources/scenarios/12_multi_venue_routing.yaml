@@ -1,0 +1,62 @@
+name: "Multi-venue routing respects configured weights"
+description: |
+  Verifies that child orders are distributed across venues proportionally
+  to their configured weights. With NYSE=50%, NASDAQ=35%, BATS=15%,
+  a 2000-share slice should produce approximately 1000/700/300 distribution.
+tags: [routing, multi_venue, weights, distribution]
+
+setup:
+  instrument: { symbol: "JPM", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-soros-0567"
+    side: BUY
+    target_quantity: 40000
+    strategy: TWAP
+    horizon: "2h"
+    interval: "6min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 7, weight: 0.50 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.15 }
+  market_data:
+    initial_price: 198.40
+    spread: 0.01
+    avg_volume_per_min: 55000
+
+steps:
+  - at: "T+0:00:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      child_orders_count: 3
+
+  - at: "T+0:00:00.007"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-jpm-001-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1000
+      fill_price: 198.41
+
+  - at: "T+0:00:00.004"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-jpm-001-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 700
+      fill_price: 198.40
+
+  - at: "T+0:00:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-jpm-001-BATS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 300
+      fill_price: 198.40
+    expect:
+      total_filled: 2000

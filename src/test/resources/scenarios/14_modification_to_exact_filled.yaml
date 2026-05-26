@@ -1,0 +1,59 @@
+name: "Modification reduces target to exactly filled quantity"
+description: |
+  Client reduces target to match current filled quantity. After cancellation
+  resolves, remaining is exactly 0. Strategy should stop and mark complete.
+  No over-trade, no rejection — just a clean stop.
+tags: [modification, zero_remaining, edge_case, completion]
+
+setup:
+  instrument: { symbol: "DIS", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-trow-0890"
+    side: BUY
+    target_quantity: 25000
+    strategy: TWAP
+    horizon: "1h15m"
+    interval: "5min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T11:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 6, weight: 0.55 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.45 }
+  execution_progress:
+    elapsed: "40min"
+    slices_completed: 8
+    total_filled: 12000
+    outstanding_children:
+      - { id: "ord-dis-009-NYSE", venue: NYSE, qty: 700, price: 112.30, state: ACCEPTED }
+      - { id: "ord-dis-009-NSDQ", venue: NASDAQ, qty: 580, price: 112.28, state: ACCEPTED }
+
+steps:
+  - at: "T+0:40:00.000"
+    action: client_modification
+    params:
+      new_target_quantity: 12000
+      reason: "Client satisfied with current fill"
+    expect:
+      modification_state: CANCELLING
+
+  - at: "T+0:40:00.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-dis-009-NSDQ"
+      type: CANCEL_ACK
+
+  - at: "T+0:40:00.006"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-dis-009-NYSE"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+
+  - at: "T+0:40:00.006"
+    expect:
+      modification_result: ACCEPTED
+      new_target: 12000
+      remaining: 0
+      parent_state: COMPLETED
+      strategy_paused: true

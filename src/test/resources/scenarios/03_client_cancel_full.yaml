@@ -1,0 +1,65 @@
+name: "Full parent order cancellation with mixed child states"
+description: |
+  Client cancels entire order after 45 minutes of execution.
+  System must: cancel all outstanding children, NOT cancel already-filled
+  children, report final position to client.
+tags: [cancel, multi_venue, mixed_states]
+
+setup:
+  instrument: { symbol: "MSFT", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-vanguard-1122"
+    side: SELL
+    target_quantity: 30000
+    strategy: TWAP
+    horizon: "1h30m"
+    interval: "5min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T11:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 7, weight: 0.55 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.30 }
+    - { id: BATS, latency_ms: 2, weight: 0.15 }
+  execution_progress:
+    elapsed: "45min"
+    slices_completed: 9
+    total_filled: 13500
+    outstanding_children:
+      - { id: "ord-sell-010-NYSE", venue: NYSE, qty: 900, price: 415.20, state: ACCEPTED }
+      - { id: "ord-sell-010-NSDQ", venue: NASDAQ, qty: 600, price: 415.18, state: ACCEPTED }
+      - { id: "ord-sell-010-BATS", venue: BATS, qty: 250, price: 415.19, state: PARTIALLY_FILLED, filled: 100 }
+
+steps:
+  - at: "T+0:45:00.000"
+    action: client_cancel
+    params:
+      reason: "Client withdrawing order per portfolio rebalance"
+    expect:
+      parent_state: CANCELLING
+      strategy_paused: true
+
+  - at: "T+0:45:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-sell-010-BATS"
+      type: CANCEL_ACK
+      cumulative_qty: 100
+    expect:
+      total_filled: 13600
+
+  - at: "T+0:45:00.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-sell-010-NSDQ"
+      type: CANCEL_ACK
+
+  - at: "T+0:45:00.007"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-sell-010-NYSE"
+      type: CANCEL_ACK
+    expect:
+      parent_state: CANCELLED
+      total_filled: 13600
+      strategy_paused: true
+      over_trade_detected: false

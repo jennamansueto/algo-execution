@@ -1,0 +1,86 @@
+name: "Progressive partial fills across multiple child orders"
+description: |
+  In less liquid markets, orders fill in multiple partial increments.
+  Verifies position tracker correctly accumulates partial fills without
+  double-counting, and strategy adjusts remaining based on actual progress.
+tags: [partial_fill, position_tracking, liquidity]
+
+setup:
+  instrument: { symbol: "IWM", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-aqr-0445"
+    side: SELL
+    target_quantity: 20000
+    strategy: TWAP
+    horizon: "1h"
+    interval: "4min"
+    participation_cap: 0.08
+    start_time: "2024-03-15T14:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 5, weight: 0.60 }
+    - { id: BATS, latency_ms: 2, weight: 0.40 }
+  execution_progress:
+    elapsed: "20min"
+    slices_completed: 5
+    total_filled: 5800
+    outstanding_children:
+      - { id: "ord-iwm-006-NYSE", venue: NYSE, qty: 800, price: 207.45, state: ACCEPTED }
+      - { id: "ord-iwm-006-BATS", venue: BATS, qty: 530, price: 207.43, state: ACCEPTED }
+
+steps:
+  - at: "T+0:20:01.000"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-iwm-006-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: PARTIAL_FILL
+      fill_qty: 300
+      fill_price: 207.45
+      cumulative_qty: 300
+    expect:
+      total_filled: 6100
+      child_order_state:
+        order_id: "ord-iwm-006-NYSE"
+        state: PARTIALLY_FILLED
+
+  - at: "T+0:20:02.500"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-iwm-006-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: PARTIAL_FILL
+      fill_qty: 200
+      fill_price: 207.44
+      cumulative_qty: 500
+    expect:
+      total_filled: 6300
+
+  - at: "T+0:20:01.500"
+    venue_response:
+      venue: BATS
+      order_id: "ord-iwm-006-BATS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 530
+      fill_price: 207.43
+    expect:
+      total_filled: 6830
+      child_order_state:
+        order_id: "ord-iwm-006-BATS"
+        state: FILLED
+
+  - at: "T+0:20:04.000"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-iwm-006-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 300
+      fill_price: 207.44
+      cumulative_qty: 800
+    expect:
+      total_filled: 7130
+      child_order_state:
+        order_id: "ord-iwm-006-NYSE"
+        state: FILLED
+      remaining: 12870

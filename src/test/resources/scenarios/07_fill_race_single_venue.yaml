@@ -1,0 +1,64 @@
+name: "Fill race on single venue during modification cancellation"
+description: |
+  During a modification, NYSE fills an order instead of cancelling.
+  System correctly accounts for this fill in position evaluation.
+  This is a known race condition that is explicitly handled.
+tags: [modification, fill_race, single_venue, race_condition]
+
+setup:
+  instrument: { symbol: "AMZN", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-tiger-0234"
+    side: BUY
+    target_quantity: 35000
+    strategy: TWAP
+    horizon: "1h45m"
+    interval: "5min"
+    participation_cap: 0.12
+    start_time: "2024-03-15T10:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 6, weight: 0.55 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.45 }
+  execution_progress:
+    elapsed: "55min"
+    slices_completed: 11
+    total_filled: 22000
+    outstanding_children:
+      - { id: "ord-amz-012-NYSE", venue: NYSE, qty: 1100, price: 178.90, state: ACCEPTED }
+      - { id: "ord-amz-012-NSDQ", venue: NASDAQ, qty: 900, price: 178.88, state: ACCEPTED }
+
+steps:
+  - at: "T+0:55:00.000"
+    action: client_modification
+    params:
+      new_target_quantity: 30000
+      reason: "Reducing per client instruction"
+    expect:
+      modification_state: CANCELLING
+
+  - at: "T+0:55:00.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-amz-012-NSDQ"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+      total_filled: 22000
+
+  - at: "T+0:55:00.006"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-amz-012-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1100
+      fill_price: 178.91
+    expect:
+      pending_cancels: 0
+      total_filled: 23100
+
+  - at: "T+0:55:00.006"
+    expect:
+      modification_result: ACCEPTED
+      new_target: 30000
+      remaining: 6900

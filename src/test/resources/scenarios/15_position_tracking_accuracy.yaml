@@ -1,0 +1,92 @@
+name: "Position tracking accuracy across complex fill sequence"
+description: |
+  Intensive fill sequence with partial fills, multiple venues, and rapid
+  succession. Verifies position tracker maintains exact consistency:
+  no double-counting, correct per-venue breakdown, accurate VWAP.
+tags: [position_tracking, accuracy, vwap, multi_venue]
+
+setup:
+  instrument: { symbol: "AAPL", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-fidelity-0891"
+    side: BUY
+    target_quantity: 30000
+    strategy: TWAP
+    horizon: "1h30m"
+    interval: "5min"
+    participation_cap: 0.12
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 6, weight: 0.45 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.20 }
+  market_data:
+    initial_price: 173.09
+    spread: 0.02
+    avg_volume_per_min: 38000
+  execution_progress:
+    elapsed: "25min"
+    slices_completed: 5
+    total_filled: 7500
+    outstanding_children:
+      - { id: "ord-aapl-006-NYSE", venue: NYSE, qty: 700, price: 173.10, state: ACCEPTED }
+      - { id: "ord-aapl-006-NSDQ", venue: NASDAQ, qty: 550, price: 173.08, state: ACCEPTED }
+      - { id: "ord-aapl-006-BATS", venue: BATS, qty: 300, price: 173.07, state: ACCEPTED }
+
+steps:
+  - at: "T+0:25:00.500"
+    venue_response:
+      venue: BATS
+      order_id: "ord-aapl-006-BATS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 300
+      fill_price: 173.07
+    expect:
+      total_filled: 7800
+
+  - at: "T+0:25:00.800"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-006-NSDQ"
+      type: EXECUTION_REPORT
+      exec_type: PARTIAL_FILL
+      fill_qty: 200
+      fill_price: 173.09
+    expect:
+      total_filled: 8000
+
+  - at: "T+0:25:01.200"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-006-NSDQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 350
+      fill_price: 173.08
+    expect:
+      total_filled: 8350
+
+  - at: "T+0:25:01.500"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-006-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: PARTIAL_FILL
+      fill_qty: 400
+      fill_price: 173.11
+    expect:
+      total_filled: 8750
+
+  - at: "T+0:25:02.000"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-006-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 300
+      fill_price: 173.10
+    expect:
+      total_filled: 9050
+      remaining: 20950
+      vwap_approx: 173.09

@@ -1,0 +1,41 @@
+name: "Modification to increase quantity — accepted without cancellation"
+description: |
+  Client increases target from 40,000 to 55,000. Since this only adds
+  more to execute, the system does NOT need to cancel outstanding orders.
+  Strategy simply recalculates remaining slices with the new higher target.
+tags: [modification, increase, accepted, no_cancel]
+
+setup:
+  instrument: { symbol: "GOOGL", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-blackrock-0567"
+    side: BUY
+    target_quantity: 40000
+    strategy: TWAP
+    horizon: "2h"
+    interval: "5min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T13:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 6, weight: 0.60 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.40 }
+  execution_progress:
+    elapsed: "50min"
+    slices_completed: 10
+    total_filled: 16800
+    outstanding_children:
+      - { id: "ord-goog-011-NYSE", venue: NYSE, qty: 1000, price: 155.30, state: ACCEPTED }
+      - { id: "ord-goog-011-NSDQ", venue: NASDAQ, qty: 680, price: 155.28, state: ACCEPTED }
+
+steps:
+  - at: "T+0:50:00.000"
+    action: client_modification
+    params:
+      new_target_quantity: 55000
+      reason: "Client adding to position on price dip"
+    expect:
+      modification_result: ACCEPTED
+      new_target: 55000
+      remaining: 38200
+      strategy_paused: false
+      parent_state: EXECUTING

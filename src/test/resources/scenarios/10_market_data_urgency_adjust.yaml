@@ -1,0 +1,55 @@
+name: "Market data triggers participation adjustment"
+description: |
+  Market volume spikes unexpectedly. Strategy increases child order size
+  to maintain participation rate relative to available volume, while
+  respecting the participation cap.
+tags: [market_data, participation, urgency, adaptive]
+
+setup:
+  instrument: { symbol: "SPY", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-bridgewater-0901"
+    side: BUY
+    target_quantity: 100000
+    strategy: TWAP
+    horizon: "3h"
+    interval: "5min"
+    participation_cap: 0.15
+    start_time: "2024-03-15T09:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 5, weight: 0.50 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.30 }
+    - { id: BATS, latency_ms: 2, weight: 0.20 }
+  market_data:
+    initial_price: 512.50
+    spread: 0.01
+    avg_volume_per_min: 120000
+  execution_progress:
+    elapsed: "30min"
+    slices_completed: 6
+    total_filled: 16200
+    outstanding_children: []
+
+steps:
+  - at: "T+0:30:00.000"
+    action: market_data_tick
+    params:
+      price: 513.10
+      volume_per_min: 280000
+      spread: 0.02
+
+  - at: "T+0:30:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+
+  - at: "T+0:30:00.005"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-spy-007-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1800
+      fill_price: 513.11
+    expect:
+      total_filled: 18000

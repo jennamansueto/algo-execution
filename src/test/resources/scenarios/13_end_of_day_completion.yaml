@@ -1,0 +1,61 @@
+name: "End-of-day acceleration to complete before market close"
+description: |
+  With 15 minutes remaining before market close and 30% of order still
+  outstanding, strategy increases participation and slice frequency to
+  ensure completion. Verifies the system doesn't leave unfilled quantity
+  at close.
+tags: [end_of_day, acceleration, time_pressure, completion]
+
+setup:
+  instrument: { symbol: "BAC", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-wellington-0345"
+    side: SELL
+    target_quantity: 60000
+    strategy: TWAP
+    horizon: "5h30m"
+    interval: "10min"
+    participation_cap: 0.12
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 5, weight: 0.60 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.40 }
+  market_data:
+    initial_price: 38.75
+    spread: 0.01
+    avg_volume_per_min: 95000
+  execution_progress:
+    elapsed: "5h15min"
+    slices_completed: 31
+    total_filled: 42000
+    outstanding_children: []
+
+steps:
+  - at: "T+5:15:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      strategy_mode: AGGRESSIVE
+
+  - at: "T+5:15:00.005"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-bac-032-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 3600
+      fill_price: 38.74
+    expect:
+      total_filled: 45600
+
+  - at: "T+5:15:00.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-bac-032-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 2400
+      fill_price: 38.74
+    expect:
+      total_filled: 48000
+      remaining: 12000

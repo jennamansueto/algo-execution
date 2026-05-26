@@ -1,0 +1,71 @@
+name: "Venue rejects order — strategy retries with adjusted price"
+description: |
+  BATS rejects a child order due to price protection (limit price too
+  aggressive). Strategy adjusts price by one tick and resubmits.
+  Second attempt succeeds.
+tags: [venue_reject, retry, price_protection]
+
+setup:
+  instrument: { symbol: "META", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-millennium-0678"
+    side: BUY
+    target_quantity: 15000
+    strategy: TWAP
+    horizon: "45min"
+    interval: "3min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T15:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 6, weight: 0.50 }
+    - { id: BATS, latency_ms: 2, weight: 0.50 }
+  execution_progress:
+    elapsed: "12min"
+    slices_completed: 4
+    total_filled: 3600
+    outstanding_children: []
+  market_data:
+    initial_price: 505.20
+    spread: 0.02
+    avg_volume_per_min: 60000
+
+steps:
+  - at: "T+0:12:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+      child_orders_count: 2
+
+  - at: "T+0:12:00.006"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-meta-005-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 500
+      fill_price: 505.22
+    expect:
+      total_filled: 4100
+
+  - at: "T+0:12:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-meta-005-BATS"
+      type: REJECT
+      reject_reason: "PRICE_PROTECTION_BREACH"
+    expect:
+      child_order_state:
+        order_id: "ord-meta-005-BATS"
+        state: REJECTED
+      retry_submitted: true
+
+  - at: "T+0:12:00.004"
+    venue_response:
+      venue: BATS
+      order_id: "ord-meta-006-BATS"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 500
+      fill_price: 505.20
+    expect:
+      total_filled: 4600
