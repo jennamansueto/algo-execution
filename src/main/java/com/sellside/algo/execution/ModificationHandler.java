@@ -7,7 +7,9 @@ import com.sellside.algo.position.PositionTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Manages the lifecycle of client modification requests.
@@ -33,6 +35,7 @@ public class ModificationHandler {
     private long positionAtModifyStart;
     private final PositionTracker positionTracker;
     private ExecutionEngine engine;
+    private final Set<String> resolvedByFill = new HashSet<>();
 
     private ModificationResult lastResult;
 
@@ -52,6 +55,7 @@ public class ModificationHandler {
         this.state = ModificationState.CANCELLING;
         this.pendingModification = modification;
         this.positionAtModifyStart = positionTracker.getTotalFilled();
+        this.resolvedByFill.clear();
 
         long newTarget = modification.getNewTargetQuantity();
         long currentTarget = positionTracker.getTargetQuantity();
@@ -92,6 +96,9 @@ public class ModificationHandler {
      * Called when a child order cancel is acknowledged by the venue.
      */
     public void onCancelAck(ChildOrder order) {
+        if (resolvedByFill.contains(order.getOrderId())) {
+            return;
+        }
         pendingCancelCount--;
         checkAllCancelsResolved();
     }
@@ -102,6 +109,7 @@ public class ModificationHandler {
      */
     public void onFillDuringCancel(ChildOrder order, long filledQty, double price) {
         positionTracker.recordFill(order, filledQty, price);
+        resolvedByFill.add(order.getOrderId());
         pendingCancelCount--;
         checkAllCancelsResolved();
     }
@@ -148,6 +156,21 @@ public class ModificationHandler {
 
         this.lastResult = ModificationResult.accepted(currentPosition, newTarget);
         this.state = ModificationState.IDLE;
+    }
+
+    /**
+     * Handles a fill that arrives for a CANCELED child order after modification
+     * evaluation. Records the fill and halts execution if it causes over-trade.
+     */
+    public void onLateFillAfterEvaluation(ChildOrder order, long filledQty, double price) {
+        positionTracker.recordFill(order, filledQty, price);
+
+        if (positionTracker.getTotalFilled() > positionTracker.getTargetQuantity()) {
+            log.error("LATE FILL OVER-TRADE: {} on {}, position={} exceeds target={}",
+                    filledQty, order.getOrderId(),
+                    positionTracker.getTotalFilled(), positionTracker.getTargetQuantity());
+            engine.getStrategy().pause();
+        }
     }
 
     private void reject(long currentPosition, long newTarget) {

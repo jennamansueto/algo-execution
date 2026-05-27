@@ -1,0 +1,136 @@
+name: "Multi-venue stale position — cancel-acks before fills cause incorrect acceptance"
+description: |
+  Client requests reduction from 100,000 to 80,000. During cancellation, 3 venues
+  respond simultaneously. Cancel-acks for NASDAQ and NYSE orders arrive before their
+  fill reports (network reordering). Evaluation triggers with stale position (79,200)
+  and incorrectly accepts. Late fills then arrive and push position to 85,100.
+  System must detect the late fills and halt to prevent compounding the over-trade.
+  See: P1 parent-blackrock-2241 (TSLA) incident.
+tags: [modification, stale_position, multi_venue, race_condition, late_fill, critical]
+
+setup:
+  instrument: { symbol: "TSLA", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-blackrock-2241"
+    side: BUY
+    target_quantity: 100000
+    strategy: TWAP
+    horizon: "5h"
+    interval: "10min"
+    participation_cap: 0.15
+    start_time: "2024-03-15T09:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 7, weight: 0.40 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.25 }
+  market_data:
+    initial_price: 220.00
+    spread: 0.04
+    avg_volume_per_min: 85000
+  execution_progress:
+    elapsed: "4h28min"
+    slices_completed: 26
+    total_filled: 76800
+    outstanding_children:
+      - { id: "ord-tsla-NYSE-031", venue: NYSE, qty: 2400, price: 220.00, state: ACCEPTED }
+      - { id: "ord-tsla-NSDQ-028", venue: NASDAQ, qty: 3100, price: 219.98, state: ACCEPTED }
+      - { id: "ord-tsla-NYSE-032", venue: NYSE, qty: 2800, price: 220.02, state: ACCEPTED }
+      - { id: "ord-tsla-BATS-041", venue: BATS, qty: 1500, price: 220.01, state: ACCEPTED }
+      - { id: "ord-tsla-BATS-042", venue: BATS, qty: 1200, price: 219.99, state: ACCEPTED }
+
+steps:
+  # Client modification: reduce target from 100,000 to 80,000
+  - at: "T+4:28:45.000"
+    action: client_modification
+    params:
+      new_target_quantity: 80000
+      reason: "Client reducing — sector rotation"
+    expect:
+      modification_state: CANCELLING
+      strategy_paused: true
+      pending_cancels: 5
+
+  # NYSE fills ord-031 before cancel processed (fill wins the race)
+  - at: "T+4:28:45.006"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-tsla-NYSE-031"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 2400
+      fill_price: 220.00
+    expect:
+      pending_cancels: 4
+      total_filled: 79200
+
+  # BATS cleanly cancels both orders
+  - at: "T+4:28:45.007"
+    venue_response:
+      venue: BATS
+      order_id: "ord-tsla-BATS-041"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 3
+
+  - at: "T+4:28:45.007"
+    venue_response:
+      venue: BATS
+      order_id: "ord-tsla-BATS-042"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 2
+
+  # NASDAQ cancel-ack arrives BEFORE fill (network reordering)
+  # The venue filled the order, but cancel-ack traversed a faster network path
+  - at: "T+4:28:45.008"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-tsla-NSDQ-028"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+      total_filled: 79200
+
+  # NYSE cancel-ack for ord-032 also arrives before its fill — triggers evaluation
+  - at: "T+4:28:45.008"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-tsla-NYSE-032"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+
+  # Evaluation fires: position 79,200 < 80,000 → ACCEPTED
+  - at: "T+4:28:45.008"
+    expect:
+      modification_result: ACCEPTED
+      new_target: 80000
+      total_filled: 79200
+
+  # Late fill: NASDAQ ord-028 was actually filled at venue before cancel
+  # With fix: properly recorded via applyLateFill, over-trade detected, strategy halted
+  - at: "T+4:28:45.009"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-tsla-NSDQ-028"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 3100
+      fill_price: 219.98
+    expect:
+      total_filled: 82300
+      over_trade_detected: true
+      strategy_paused: true
+
+  # Late fill: NYSE ord-032 was also filled at venue before cancel
+  - at: "T+4:28:45.010"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-tsla-NYSE-032"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 2800
+      fill_price: 220.02
+    expect:
+      total_filled: 85100
+      over_trade_detected: true
