@@ -141,6 +141,7 @@ public class BdtScenarioRunner {
             }
             case "TIMEOUT" -> {
                 eventType = EventType.VENUE_TIMEOUT;
+                payload.put("reason", "CANCEL_TIMEOUT");
             }
             default -> {
                 log.warn("Unknown venue response type: {}", type);

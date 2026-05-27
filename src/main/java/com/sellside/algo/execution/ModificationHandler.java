@@ -7,6 +7,7 @@ import com.sellside.algo.position.PositionTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -26,6 +27,8 @@ import java.util.List;
 public class ModificationHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ModificationHandler.class);
+
+    static final Duration CANCEL_RESPONSE_TIMEOUT = Duration.ofSeconds(30);
 
     private ModificationState state;
     private ClientModification pendingModification;
@@ -107,6 +110,29 @@ public class ModificationHandler {
     }
 
     /**
+     * Called when a venue fails to respond to a cancel request within the
+     * configured timeout. Per REJECT > QUEUE > SPECULATE: we reject the
+     * modification so the client can decide how to proceed.
+     */
+    public void onCancelTimeout() {
+        if (state != ModificationState.CANCELLING) {
+            return;
+        }
+
+        log.error("Cancel response timeout: {} venue(s) did not respond within {}s, rejecting modification",
+                pendingCancelCount, CANCEL_RESPONSE_TIMEOUT.getSeconds());
+
+        this.state = ModificationState.EVALUATING;
+
+        long currentPosition = positionTracker.getTotalFilled();
+        long newTarget = pendingModification.getNewTargetQuantity();
+
+        reject(currentPosition, newTarget, "CANCEL_TIMEOUT",
+                String.format("Venue cancel timeout: %d pending cancel(s) unresolved after %ds",
+                        pendingCancelCount, CANCEL_RESPONSE_TIMEOUT.getSeconds()));
+    }
+
+    /**
      * Called when all outstanding cancels have been resolved (ack or fill).
      */
     private void checkAllCancelsResolved() {
@@ -127,7 +153,8 @@ public class ModificationHandler {
         log.info("Evaluating modification: position={}, newTarget={}", currentPosition, newTarget);
 
         if (currentPosition > newTarget) {
-            reject(currentPosition, newTarget);
+            reject(currentPosition, newTarget, "POSITION_EXCEEDS_TARGET",
+                    String.format("Current filled %d exceeds new target %d", currentPosition, newTarget));
         } else {
             accept(currentPosition, newTarget);
         }
@@ -150,7 +177,7 @@ public class ModificationHandler {
         this.state = ModificationState.IDLE;
     }
 
-    private void reject(long currentPosition, long newTarget) {
+    private void reject(long currentPosition, long newTarget, String reasonCode, String reasonMessage) {
         this.state = ModificationState.REJECTING;
 
         long originalTarget = engine.getParentOrder().getTargetQuantity();
@@ -158,15 +185,15 @@ public class ModificationHandler {
 
         engine.notifyClient(new ModificationRejection(
                 pendingModification,
-                "POSITION_EXCEEDS_TARGET",
-                String.format("Current filled %d exceeds new target %d", currentPosition, newTarget)
+                reasonCode,
+                reasonMessage
         ));
 
-        log.warn("Modification rejected: position {} exceeds target {}", currentPosition, newTarget);
+        log.warn("Modification rejected ({}): {}", reasonCode, reasonMessage);
 
         positionTracker.updateTarget(originalTarget);
         engine.resumeAfterModification();
-        this.lastResult = ModificationResult.rejected("POSITION_EXCEEDS_TARGET", currentPosition, newTarget);
+        this.lastResult = ModificationResult.rejected(reasonCode, currentPosition, newTarget);
         this.state = ModificationState.IDLE;
     }
 
