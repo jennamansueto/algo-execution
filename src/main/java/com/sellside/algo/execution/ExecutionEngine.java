@@ -110,6 +110,12 @@ public class ExecutionEngine implements EventListener {
             return;
         }
 
+        if (child.getStatus() == OrderStatus.CANCELED) {
+            child.applyLateFill(fillQty, fillPrice, clock.now());
+            modificationHandler.onLateFillAfterEvaluation(child, fillQty, fillPrice);
+            return;
+        }
+
         child.applyFill(fillQty, fillPrice, clock.now());
         positionTracker.recordFill(child, fillQty, fillPrice);
 

@@ -77,6 +77,18 @@ public class ChildOrder {
         }
     }
 
+    /**
+     * Records a fill on an order already in terminal CANCELED state.
+     * Used when a venue fill arrives after a cancel-ack due to network
+     * reordering. Updates fill tracking without attempting a state transition.
+     */
+    public void applyLateFill(long qty, double price, long timeNanos) {
+        double totalValue = (avgFillPrice * filledQuantity) + (price * qty);
+        filledQuantity += qty;
+        avgFillPrice = filledQuantity > 0 ? totalValue / filledQuantity : 0.0;
+        lastFillTimeNanos = timeNanos;
+    }
+
     public void applyCancelAck(long timeNanos) {
         stateMachine.transition(OrderStatus.CANCELED);
         this.lastFillTimeNanos = timeNanos;
