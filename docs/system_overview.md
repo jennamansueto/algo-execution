@@ -2,7 +2,7 @@
 
 ## Architecture
 
-The Cantor Algorithmic Execution Engine is a multi-asset execution platform designed for institutional order management. It supports TWAP (Time-Weighted Average Price) strategies with deterministic simulation capabilities for testing and validation.
+The Algorithmic Execution Engine is a multi-asset execution platform designed for institutional order management. It supports TWAP (Time-Weighted Average Price) strategies with deterministic simulation capabilities for testing and validation.
 
 ### Component Topology
 

@@ -6,7 +6,7 @@
         </encoder>
     </appender>
 
-    <logger name="com.cantor.algo" level="INFO"/>
+    <logger name="com.sellside.algo" level="INFO"/>
 
     <root level="WARN">
         <appender-ref ref="STDOUT"/>

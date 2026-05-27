@@ -1,1 +1,1 @@
-rootProject.name = "cantor-algo-execution"
+rootProject.name = "algo-execution"

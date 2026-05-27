@@ -1,0 +1,15 @@
+package com.sellside.algo.core;
+
+public enum EventType {
+    ORDER_SUBMITTED,
+    EXECUTION_REPORT,
+    CANCEL_REQUEST,
+    CANCEL_ACK,
+    CLIENT_MODIFICATION,
+    CLIENT_CANCEL,
+    MARKET_DATA_TICK,
+    STRATEGY_TIMER,
+    VENUE_TIMEOUT,
+    VENUE_REJECT,
+    ORDER_ACCEPTED
+}
