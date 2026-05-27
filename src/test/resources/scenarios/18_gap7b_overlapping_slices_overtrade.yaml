@@ -1,10 +1,10 @@
 name: "Overlapping slice submissions cause over-trade — strategy timer fires before fills"
 description: |
   Strategy timer fires twice before any fills arrive. Each timer calculates
-  remaining = target - filled (unchanged at 2000 both times). Two full slices
-  are submitted, totaling 2000 shares across venues. The original outstanding
+  remaining = target - filled (unchanged at 3000 both times). Two full slices
+  are submitted, totaling 2500 shares across venues. The original outstanding
   children (1000 shares) are ALSO still active. When all fill simultaneously,
-  total = 3000 but remaining was only 2000. Over-trade by 1000 shares.
+  total = 10500 but target was only 10000. Over-trade by 500 shares.
   
   Root cause: calculateSliceQuantity() at TwapStrategy.java:150 does not subtract
   outstanding child order quantity from remaining.
