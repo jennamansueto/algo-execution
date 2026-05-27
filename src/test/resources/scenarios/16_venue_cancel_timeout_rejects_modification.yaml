@@ -1,0 +1,88 @@
+name: "Venue cancel timeout rejects modification — unresponsive venue"
+description: |
+  During a modification to reduce target from 15M to 12M EUR/USD units,
+  cancel requests are sent to 3 FX venues (EBS, Reuters, Currenex). Reuters
+  and Currenex respond within milliseconds but EBS never responds. After the
+  30-second cancel timeout fires, the system rejects the modification per
+  REJECT > QUEUE > SPECULATE philosophy, unblocking the client.
+  This covers the scenario where a venue is unreachable (network partition)
+  and the handler would otherwise hang in CANCELLING indefinitely.
+tags: [modification, timeout, venue_unresponsive, fx, cancel_timeout]
+
+setup:
+  instrument: { symbol: "EUR/USD", asset_class: FX, lot_size: 1000000, tick_size: 0.00001 }
+  parent_order:
+    client_id: "client-citadel-0923"
+    side: BUY
+    target_quantity: 15000000
+    strategy: TWAP
+    horizon: "2h"
+    interval: "5min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: EBS, latency_ms: 3, weight: 0.40 }
+    - { id: Reuters, latency_ms: 5, weight: 0.35 }
+    - { id: Currenex, latency_ms: 4, weight: 0.25 }
+  market_data:
+    initial_price: 1.08450
+    spread: 0.00010
+    avg_volume_per_min: 5000000
+  execution_progress:
+    elapsed: "3min"
+    slices_completed: 0
+    total_filled: 0
+    outstanding_children:
+      - { id: "ord-fx-001-EBS", venue: EBS, qty: 4000000, price: 1.08455, state: ACCEPTED }
+      - { id: "ord-fx-001-REU", venue: Reuters, qty: 3500000, price: 1.08453, state: ACCEPTED }
+      - { id: "ord-fx-001-CUR", venue: Currenex, qty: 2500000, price: 1.08452, state: ACCEPTED }
+
+steps:
+  # Client requests modification to reduce target
+  - at: "T+0:03:14.000"
+    action: client_modification
+    params:
+      new_target_quantity: 12000000
+      reason: "Desk reducing allocation per risk committee directive"
+    expect:
+      modification_state: CANCELLING
+      pending_cancels: 3
+      strategy_paused: true
+
+  # Reuters responds quickly with cancel-ack
+  - at: "T+0:03:14.003"
+    venue_response:
+      venue: Reuters
+      order_id: "ord-fx-001-REU"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 2
+
+  # Currenex responds quickly with cancel-ack
+  - at: "T+0:03:14.005"
+    venue_response:
+      venue: Currenex
+      order_id: "ord-fx-001-CUR"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+      modification_state: CANCELLING
+
+  # EBS never responds. 30 seconds later, the timeout fires.
+  - at: "T+0:03:44.000"
+    venue_response:
+      venue: EBS
+      order_id: "ord-fx-001-EBS"
+      type: TIMEOUT
+    expect:
+      pending_cancels: 1
+      modification_state: IDLE
+      modification_result: REJECTED
+      modification_rejection_reason: "CANCEL_TIMEOUT"
+
+  # Client is unblocked, strategy resumes with original target
+  - at: "T+0:03:44.000"
+    expect:
+      parent_state: EXECUTING
+      strategy_paused: false
+      new_target: 15000000

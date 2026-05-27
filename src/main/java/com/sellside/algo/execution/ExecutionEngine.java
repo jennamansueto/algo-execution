@@ -67,6 +67,7 @@ public class ExecutionEngine implements EventListener {
         eventLoop.register(EventType.CLIENT_CANCEL, this);
         eventLoop.register(EventType.MARKET_DATA_TICK, this);
         eventLoop.register(EventType.VENUE_REJECT, this);
+        eventLoop.register(EventType.VENUE_TIMEOUT, this);
     }
 
     @Override
@@ -78,6 +79,7 @@ public class ExecutionEngine implements EventListener {
             case CLIENT_CANCEL -> handleClientCancel(event);
             case MARKET_DATA_TICK -> strategy.onMarketData(event);
             case VENUE_REJECT -> handleVenueReject(event);
+            case VENUE_TIMEOUT -> handleVenueTimeout(event);
             default -> log.warn("Unhandled event type: {}", event.getType());
         }
     }
@@ -171,7 +173,14 @@ public class ExecutionEngine implements EventListener {
 
         recentlySubmitted.clear();
         cancelRequestsSent = 0;
-        modificationHandler.onClientModification(modification);
+        ModificationResult result = modificationHandler.onClientModification(modification);
+
+        if (result.isPending()) {
+            eventLoop.scheduleAfter(ModificationHandler.CANCEL_RESPONSE_TIMEOUT,
+                    new Event(EventType.VENUE_TIMEOUT, clock.now(),
+                            java.util.Map.of("reason", "CANCEL_TIMEOUT",
+                                    "parent_order_id", parentOrder.getOrderId())));
+        }
     }
 
     private void handleClientCancel(Event event) {
@@ -210,6 +219,14 @@ public class ExecutionEngine implements EventListener {
                 submitChildOrder(retry);
             }
             retrySubmitted = true;
+        }
+    }
+
+    private void handleVenueTimeout(Event event) {
+        String reason = event.has("reason") ? event.get("reason") : "";
+        if ("CANCEL_TIMEOUT".equals(reason)
+                && modificationHandler.getState() == ModificationState.CANCELLING) {
+            modificationHandler.onCancelTimeout();
         }
     }
 
