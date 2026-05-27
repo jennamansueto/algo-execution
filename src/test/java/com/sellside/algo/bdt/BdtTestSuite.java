@@ -29,6 +29,15 @@ public class BdtTestSuite {
     void runScenario(String scenarioName, BdtScenario scenario) {
         BdtResult result = new BdtScenarioRunner().run(scenario);
 
+        if (scenario.isExpectedFailure()) {
+            if (result.allPassed()) {
+                fail("Scenario '" + scenarioName + "' was marked expected_failure but PASSED. "
+                        + "If the underlying bug has been fixed, remove expected_failure from the YAML.");
+            }
+            // Expected failure confirmed — gap is still present
+            return;
+        }
+
         if (!result.allPassed()) {
             StringBuilder sb = new StringBuilder();
             sb.append("Scenario '").append(scenarioName).append("' failed:\n");

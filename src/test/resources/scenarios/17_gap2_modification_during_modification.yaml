@@ -1,0 +1,101 @@
+name: "Second modification arrives while first modification is still cancelling"
+description: |
+  Client sends modification to reduce from 60000 to 50000. While cancels are
+  in-flight, client sends ANOTHER modification to reduce further to 45000.
+  The system must either queue the second modification or reject it cleanly —
+  not silently overwrite the first modification's state.
+  
+  Current behavior (BUG): pendingModification overwritten, pendingCancelCount
+  reset to 0 (no outstanding children because they're all PENDING_CANCEL),
+  evaluateModification() fires immediately against wrong target.
+expected_failure: true
+tags: [modification, rapid_succession, state_corruption, critical, gap_analysis]
+
+setup:
+  instrument: { symbol: "TSLA", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-deshaw-0678"
+    side: BUY
+    target_quantity: 60000
+    strategy: TWAP
+    horizon: "2h30m"
+    interval: "5min"
+    participation_cap: 0.15
+    start_time: "2024-03-15T09:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 7, weight: 0.45 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.20 }
+  market_data:
+    initial_price: 245.60
+    spread: 0.03
+    avg_volume_per_min: 78000
+  execution_progress:
+    elapsed: "1h05min"
+    slices_completed: 13
+    total_filled: 35000
+    outstanding_children:
+      - { id: "ord-tsla-014-NYSE", venue: NYSE, qty: 1600, price: 245.90, state: ACCEPTED }
+      - { id: "ord-tsla-014-NSDQ", venue: NASDAQ, qty: 1120, price: 245.85, state: ACCEPTED }
+      - { id: "ord-tsla-014-BATS", venue: BATS, qty: 640, price: 245.82, state: ACCEPTED }
+
+steps:
+  # First modification: reduce from 60000 to 50000
+  - at: "T+1:05:00.000"
+    action: client_modification
+    params:
+      new_target_quantity: 50000
+      reason: "PM reducing exposure — initial cut"
+    expect:
+      modification_state: CANCELLING
+      strategy_paused: true
+
+  # One cancel-ack comes back
+  - at: "T+1:05:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-tsla-014-BATS"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 2
+
+  # SECOND modification arrives while first is still in-flight!
+  # This is the dangerous event — system has 2 unresolved cancels from modification #1
+  - at: "T+1:05:00.005"
+    action: client_modification
+    params:
+      new_target_quantity: 45000
+      reason: "PM reducing further — urgent risk limit"
+    expect:
+      # System should NOT accept this while first modification is in progress
+      # Expected: either reject with reason, or queue for later processing
+      modification_state: CANCELLING
+      # The pending cancel count should reflect reality — 2 cancels still outstanding
+      pending_cancels: 2
+
+  # Remaining cancel-acks from first batch arrive
+  - at: "T+1:05:00.008"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-tsla-014-NSDQ"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+
+  - at: "T+1:05:00.012"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-tsla-014-NYSE"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+
+  # Final state: the LATEST modification target (45000) should be evaluated
+  # Position 35000 < 45000, so it should be accepted
+  - at: "T+1:05:00.012"
+    expect:
+      modification_result: ACCEPTED
+      new_target: 45000
+      remaining: 10000
+      parent_state: EXECUTING
+      strategy_paused: false
