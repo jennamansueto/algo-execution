@@ -110,6 +110,26 @@ public class ExecutionEngine implements EventListener {
             return;
         }
 
+        // Late fill: cancel-ack arrived before an in-flight fill for the same order.
+        // The order is already CANCELED but the venue executed before processing our cancel.
+        // Position tracker MUST reflect all fills to prevent reconciliation breaks.
+        if (child.getStatus() == OrderStatus.CANCELED) {
+            log.warn("LATE FILL on canceled order {}: qty={}, price={}. " +
+                    "Recording to maintain position accuracy.", orderId, fillQty, fillPrice);
+            child.recordLateFill(fillQty, fillPrice, clock.now());
+            positionTracker.recordFill(child, fillQty, fillPrice);
+
+            if (positionTracker.isOverTraded()) {
+                log.error("CRITICAL: Late fill on {} caused over-trade. filled={}, target={}",
+                        orderId, positionTracker.getTotalFilled(), positionTracker.getTargetQuantity());
+            }
+
+            if (positionTracker.isComplete()) {
+                completeExecution();
+            }
+            return;
+        }
+
         child.applyFill(fillQty, fillPrice, clock.now());
         positionTracker.recordFill(child, fillQty, fillPrice);
 
