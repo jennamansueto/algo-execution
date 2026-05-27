@@ -49,6 +49,14 @@ public class ModificationHandler {
      * Entry point: client requests a modification.
      */
     public ModificationResult onClientModification(ClientModification modification) {
+        if (state != ModificationState.IDLE) {
+            log.warn("Rejecting modification: handler busy in state {}, pendingCancelCount={}",
+                    state, pendingCancelCount);
+            this.lastResult = ModificationResult.rejected("MODIFICATION_IN_PROGRESS",
+                    positionTracker.getTotalFilled(), modification.getNewTargetQuantity());
+            return lastResult;
+        }
+
         this.state = ModificationState.CANCELLING;
         this.pendingModification = modification;
         this.positionAtModifyStart = positionTracker.getTotalFilled();
@@ -92,7 +100,16 @@ public class ModificationHandler {
      * Called when a child order cancel is acknowledged by the venue.
      */
     public void onCancelAck(ChildOrder order) {
+        if (state != ModificationState.CANCELLING) {
+            log.warn("Ignoring stale cancel-ack in state {}: {}", state, order.getOrderId());
+            return;
+        }
         pendingCancelCount--;
+        if (pendingCancelCount < 0) {
+            log.error("pendingCancelCount went negative ({}), resetting to 0", pendingCancelCount);
+            pendingCancelCount = 0;
+            return;
+        }
         checkAllCancelsResolved();
     }
 
@@ -101,8 +118,18 @@ public class ModificationHandler {
      * The venue processed a fill before our cancel request arrived.
      */
     public void onFillDuringCancel(ChildOrder order, long filledQty, double price) {
+        if (state != ModificationState.CANCELLING) {
+            log.warn("Ignoring stale fill-during-cancel in state {}: {}", state, order.getOrderId());
+            positionTracker.recordFill(order, filledQty, price);
+            return;
+        }
         positionTracker.recordFill(order, filledQty, price);
         pendingCancelCount--;
+        if (pendingCancelCount < 0) {
+            log.error("pendingCancelCount went negative ({}), resetting to 0", pendingCancelCount);
+            pendingCancelCount = 0;
+            return;
+        }
         checkAllCancelsResolved();
     }
 
