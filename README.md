@@ -3,6 +3,11 @@
 Multi-asset algorithmic execution platform supporting TWAP/VWAP strategies
 across multiple venues with deterministic behavior-driven testing.
 
+## Prerequisites
+
+- Java 17+
+- Gradle 8.5+ (included via wrapper)
+
 ## Building
 ```
 ./gradlew build
