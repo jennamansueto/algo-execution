@@ -2,7 +2,7 @@ plugins {
     java
 }
 
-group = "com.cantor.algo"
+group = "com.sellside.algo"
 version = "1.0-SNAPSHOT"
 
 java {

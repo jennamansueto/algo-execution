@@ -1,4 +1,4 @@
-# Cantor Algorithmic Execution Engine
+# Algorithmic Execution Engine
 
 Multi-asset algorithmic execution platform supporting TWAP/VWAP strategies
 across multiple venues with deterministic behavior-driven testing.
