@@ -27,7 +27,23 @@ public class BdtTestSuite {
     @ParameterizedTest(name = "{0}")
     @MethodSource("loadScenarios")
     void runScenario(String scenarioName, BdtScenario scenario) {
-        BdtResult result = new BdtScenarioRunner().run(scenario);
+        BdtResult result;
+        try {
+            result = new BdtScenarioRunner().run(scenario);
+        } catch (Exception e) {
+            if (scenario.isExpectedFailure()) {
+                return;
+            }
+            throw e;
+        }
+
+        if (scenario.isExpectedFailure()) {
+            if (result.allPassed()) {
+                fail("Scenario '" + scenarioName + "' was marked expected_failure but PASSED. "
+                        + "If the underlying bug has been fixed, remove expected_failure from the YAML.");
+            }
+            return;
+        }
 
         if (!result.allPassed()) {
             StringBuilder sb = new StringBuilder();

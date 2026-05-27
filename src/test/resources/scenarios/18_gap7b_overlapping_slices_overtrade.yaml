@@ -1,0 +1,133 @@
+name: "Overlapping slice submissions cause over-trade — strategy timer fires before fills"
+description: |
+  Strategy timer fires twice before any fills arrive. Each timer calculates
+  remaining = target - filled (unchanged at 3000 both times). Two full slices
+  are submitted, totaling 2500 shares across venues. The original outstanding
+  children (1000 shares) are ALSO still active. When all fill simultaneously,
+  total = 10500 but target was only 10000. Over-trade by 500 shares.
+  
+  Root cause: calculateSliceQuantity() at TwapStrategy.java:150 does not subtract
+  outstanding child order quantity from remaining.
+expected_failure: true
+tags: [over_trade, overlapping_slices, strategy_bug, critical, gap_analysis]
+
+setup:
+  instrument: { symbol: "AAPL", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-fidelity-0999"
+    side: BUY
+    target_quantity: 10000
+    strategy: TWAP
+    horizon: "30min"
+    interval: "3min"
+    participation_cap: 0.30
+    start_time: "2024-03-15T14:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 8, weight: 0.60 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.40 }
+  market_data:
+    initial_price: 173.00
+    spread: 0.01
+    avg_volume_per_min: 40000
+  execution_progress:
+    elapsed: "21min"
+    slices_completed: 7
+    total_filled: 7000
+    # Slice 7 children still outstanding — venue is slow to fill
+    outstanding_children:
+      - { id: "ord-aapl-008-NYSE", venue: NYSE, qty: 600, price: 173.05, state: ACCEPTED }
+      - { id: "ord-aapl-008-NSDQ", venue: NASDAQ, qty: 400, price: 173.03, state: ACCEPTED }
+
+steps:
+  # Strategy timer fires — slice 8
+  # remaining = 10000 - 7000 = 3000, remaining_slices = 10-7 = 3
+  # base_qty = 3000/3 = 1000
+  # Does NOT account for 1000 shares already outstanding from slice 7!
+  - at: "T+0:21:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+
+  # Strategy timer fires again — slice 9
+  # remaining STILL = 3000 (nothing has filled yet!)
+  # remaining_slices = 10-8 = 2
+  # base_qty = 3000/2 = 1500
+  - at: "T+0:24:00.000"
+    action: strategy_timer
+    expect:
+      new_child_orders_submitted: true
+
+  # Now a liquidity event causes all outstanding orders to fill rapidly
+  # Slice 7 fills:
+  - at: "T+0:24:01.000"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-008-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 600
+      fill_price: 173.06
+    expect:
+      total_filled: 7600
+
+  - at: "T+0:24:01.100"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-008-NSDQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 400
+      fill_price: 173.04
+    expect:
+      total_filled: 8000
+
+  # Slice 8 fills (1000 shares total):
+  - at: "T+0:24:01.200"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-009-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 600
+      fill_price: 173.08
+    expect:
+      total_filled: 8600
+
+  - at: "T+0:24:01.300"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-009-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 400
+      fill_price: 173.06
+    expect:
+      total_filled: 9000
+
+  # Slice 9 fills (1500 shares total):
+  - at: "T+0:24:01.400"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-010-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 900
+      fill_price: 173.10
+    expect:
+      total_filled: 9900
+
+  - at: "T+0:24:01.500"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-010-NASDAQ"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 600
+      fill_price: 173.08
+    expect:
+      # Total: 7000 + 1000 (slice 7) + 1000 (slice 8) + 1500 (slice 9) = 10500
+      # Target was 10000. OVER-TRADE by 500!
+      total_filled: 10500
+      over_trade_detected: true
+      # Excess: 500 shares × ~$173 = ~$86,500 unwanted exposure
+      excess_position: 500

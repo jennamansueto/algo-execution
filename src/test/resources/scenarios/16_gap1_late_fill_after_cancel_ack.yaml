@@ -1,0 +1,101 @@
+name: "Late fill arrives after cancel-ack due to network reordering"
+description: |
+  During a modification, NYSE processes a fill THEN a cancel for the same order.
+  Due to network topology, the cancel-ack arrives at our system BEFORE the fill
+  report. System marks child as CANCELED, then receives a fill for a terminal-state
+  order. This must NOT crash — the fill must be recorded in position tracker.
+  
+  Expected behavior: System detects the late fill, records it in position tracker,
+  and re-evaluates modification feasibility with the updated position.
+  
+  Current behavior (BUG): InvalidStateTransitionException thrown. Fill is lost.
+  Firm has unrecorded position exposure.
+expected_failure: true
+tags: [modification, network_reordering, race_condition, late_fill, critical, gap_analysis]
+
+setup:
+  instrument: { symbol: "AAPL", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-citadel-0912"
+    side: BUY
+    target_quantity: 50000
+    strategy: TWAP
+    horizon: "2h"
+    interval: "5min"
+    participation_cap: 0.12
+    start_time: "2024-03-15T10:00:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 8, weight: 0.50 }
+    - { id: NASDAQ, latency_ms: 4, weight: 0.35 }
+    - { id: BATS, latency_ms: 2, weight: 0.15 }
+  market_data:
+    initial_price: 172.50
+    spread: 0.02
+    avg_volume_per_min: 42000
+  execution_progress:
+    elapsed: "1h20min"
+    slices_completed: 16
+    total_filled: 38000
+    outstanding_children:
+      - { id: "ord-aapl-017-NYSE", venue: NYSE, qty: 1200, price: 172.80, state: ACCEPTED }
+      - { id: "ord-aapl-017-NSDQ", venue: NASDAQ, qty: 840, price: 172.78, state: ACCEPTED }
+      - { id: "ord-aapl-017-BATS", venue: BATS, qty: 360, price: 172.76, state: ACCEPTED }
+
+steps:
+  # Client requests modification to reduce target
+  - at: "T+1:20:00.000"
+    action: client_modification
+    params:
+      new_target_quantity: 42000
+      reason: "Reducing per risk limit breach"
+    expect:
+      modification_state: CANCELLING
+      strategy_paused: true
+
+  # BATS responds quickly with clean cancel
+  - at: "T+1:20:00.002"
+    venue_response:
+      venue: BATS
+      order_id: "ord-aapl-017-BATS"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 2
+
+  # NASDAQ responds with clean cancel
+  - at: "T+1:20:00.004"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-aapl-017-NSDQ"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+
+  # NYSE: cancel-ack arrives FIRST (but venue actually filled the order before cancelling)
+  # Network reordering caused the cancel-ack to overtake the fill report
+  - at: "T+1:20:00.008"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-017-NYSE"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+      # At this point system believes all cancels resolved
+      # Modification evaluation fires: position 38000 < target 42000 → ACCEPTED
+
+  # LATE FILL: The fill that NYSE processed BEFORE the cancel finally arrives
+  # This is the critical event — child is now CANCELED but a fill report arrives
+  - at: "T+1:20:00.012"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-aapl-017-NYSE"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1200
+      fill_price: 172.81
+    expect:
+      # The fill MUST be recorded — we have a legal obligation to the venue
+      total_filled: 39200
+      # Over-trade should NOT be flagged (39200 < 42000)
+      over_trade_detected: false
+      # System should remain stable
+      parent_state: EXECUTING

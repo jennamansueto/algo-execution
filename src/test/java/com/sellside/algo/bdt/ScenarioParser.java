@@ -38,6 +38,8 @@ public class ScenarioParser {
         Map<String, Object> setup = (Map<String, Object>) raw.get("setup");
         List<Map<String, Object>> rawSteps = (List<Map<String, Object>>) raw.get("steps");
 
+        boolean expectedFailure = Boolean.TRUE.equals(raw.get("expected_failure"));
+
         long baseTimeNanos = parseStartTime(setup);
         List<BdtStep> steps = new ArrayList<>();
         if (rawSteps != null) {
@@ -46,7 +48,7 @@ public class ScenarioParser {
             }
         }
 
-        return new BdtScenario(name, description, tags, setup, steps);
+        return new BdtScenario(name, description, tags, setup, steps, expectedFailure);
     }
 
     @SuppressWarnings("unchecked")
