@@ -77,6 +77,17 @@ public class ChildOrder {
         }
     }
 
+    /**
+     * Records a fill that arrived after the order was already canceled (late fill).
+     * Updates fill tracking without state machine transition since CANCELED is terminal.
+     */
+    public void recordLateFill(long qty, double price, long timeNanos) {
+        double totalValue = (avgFillPrice * filledQuantity) + (price * qty);
+        filledQuantity += qty;
+        avgFillPrice = filledQuantity > 0 ? totalValue / filledQuantity : 0.0;
+        lastFillTimeNanos = timeNanos;
+    }
+
     public void applyCancelAck(long timeNanos) {
         stateMachine.transition(OrderStatus.CANCELED);
         this.lastFillTimeNanos = timeNanos;

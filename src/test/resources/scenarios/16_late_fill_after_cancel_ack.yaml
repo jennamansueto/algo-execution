@@ -1,0 +1,103 @@
+name: "Late fill after cancel-ack causes position reconciliation break"
+description: |
+  During a modification, NYSE processes cancel-ack for a child order, but a fill
+  for the same order was already in-flight. The fill arrives AFTER the cancel-ack,
+  when the order is already in CANCELED state. Without the late-fill guard, the
+  fill is silently dropped, causing PositionTracker to diverge from exchange reality.
+  Reproduces production incident on parent-fidelity-1187 (AAPL SELL 50,000).
+tags: [modification, late_fill, race_condition, reconciliation, P1]
+
+setup:
+  instrument: { symbol: "AAPL", asset_class: EQUITY, lot_size: 100, tick_size: 0.01 }
+  parent_order:
+    client_id: "client-fidelity-1187"
+    side: SELL
+    target_quantity: 50000
+    strategy: TWAP
+    horizon: "4h"
+    interval: "5min"
+    participation_cap: 0.10
+    start_time: "2024-03-15T09:30:00.000Z"
+  venues:
+    - { id: NYSE, latency_ms: 6, weight: 0.55 }
+    - { id: NASDAQ, latency_ms: 3, weight: 0.45 }
+  market_data:
+    initial_price: 214.00
+    spread: 0.02
+    avg_volume_per_min: 85000
+  execution_progress:
+    elapsed: "1h45m"
+    slices_completed: 21
+    total_filled: 44000
+    outstanding_children:
+      - { id: "ord-20240315-NYSE-041", venue: NYSE, qty: 1500, price: 214.10, state: ACCEPTED }
+      - { id: "ord-20240315-NYSE-042", venue: NYSE, qty: 1600, price: 214.00, state: ACCEPTED }
+      - { id: "ord-20240315-NSDQ-041", venue: NASDAQ, qty: 1200, price: 213.98, state: ACCEPTED }
+      - { id: "ord-20240315-NSDQ-042", venue: NASDAQ, qty: 1100, price: 213.99, state: ACCEPTED }
+
+steps:
+  # Client reduces target from 50,000 to 45,000
+  - at: "T+1:45:22.000"
+    action: client_modification
+    params:
+      new_target_quantity: 45000
+      reason: "Client instruction to reduce"
+    expect:
+      modification_state: CANCELLING
+
+  # Cancel-acks arrive for three children
+  - at: "T+1:45:22.003"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-20240315-NSDQ-041"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 3
+      total_filled: 44000
+
+  - at: "T+1:45:22.004"
+    venue_response:
+      venue: NASDAQ
+      order_id: "ord-20240315-NSDQ-042"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 2
+      total_filled: 44000
+
+  - at: "T+1:45:22.005"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-20240315-NYSE-041"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 1
+      total_filled: 44000
+
+  # NYSE cancel-ack for ord-042 — the order that also has an in-flight fill
+  - at: "T+1:45:22.006"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-20240315-NYSE-042"
+      type: CANCEL_ACK
+    expect:
+      pending_cancels: 0
+      total_filled: 44000
+      # 44,000 < 45,000 → modification accepted
+      modification_result: ACCEPTED
+      new_target: 45000
+
+  # Late fill arrives 12ms after cancel-ack for the same order
+  # This fill was in-flight at the venue when our cancel was processed
+  - at: "T+1:45:22.018"
+    venue_response:
+      venue: NYSE
+      order_id: "ord-20240315-NYSE-042"
+      type: EXECUTION_REPORT
+      exec_type: FILL
+      fill_qty: 1600
+      fill_price: 214.00
+    expect:
+      # Position MUST reflect the late fill to prevent reconciliation break
+      total_filled: 45600
+      # 45,600 > 45,000 target → over-trade detected
+      over_trade_detected: true
